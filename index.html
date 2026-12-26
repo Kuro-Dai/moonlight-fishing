@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ko" data-wide>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>달빛 물가 낚시</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="shell">
+  <canvas id="world"></canvas>
+
+  <div class="hud-top">
+    <div class="hud-left">
+      <div class="hud-row">
+        <div class="hud-box hud-gold">G <span id="goldVal">200</span></div>
+        <div class="hud-box">🌙 <span id="clockVal">13°C · 잔잔</span></div>
+      </div>
+      <div class="hud-buffs">
+        <div class="hud-box chum-tag" id="chumTag">밑밥 <span id="chumSec">0</span>초</div>
+        <div class="hud-box" id="snackTag" style="display:none;color:rgba(247,212,128,0.92);min-height:19px;font-size:9.5px;padding:0 5px;"></div>
+      </div>
+    </div>
+    <div class="hud-right">
+      <button class="hud-btn" id="soundBtn" type="button" aria-label="소리 끄기" style="min-width:34px;padding:0 7px;">🔊</button>
+      <button class="hud-btn" id="dexBtn" type="button">도감</button>
+      <button class="hud-btn" id="shopBtn" type="button">상점</button>
+    </div>
+  </div>
+
+  <div class="status-banner">
+    <div class="cue" id="cue">수심과 미끼를 맞춰<br>조용히 던져 보세요</div>
+  </div>
+
+  <div class="pip-wrap hidden" id="pipWrap">
+    <div class="pip-head"><span>찌 확대창</span><span class="pip-state" id="pipState">대기</span></div>
+    <canvas id="pipCanvas" width="120" height="152"></canvas>
+    <div class="pip-note" id="pipNote">고요</div>
+  </div>
+
+  <div class="fight-bar" id="fightBar">
+    <div class="fight-meta">
+      <span id="fightTensionText">텐션 35%</span>
+      <span id="fightDistText">제압 0%</span>
+    </div>
+    <div class="fight-track"><div class="fight-fill" id="fightFill"></div></div>
+    <div class="fight-prog-track"><div class="fight-prog-fill" id="fightProgFill"></div></div>
+  </div>
+
+  <div class="dock">
+    <div class="rig-strip">
+      <div class="chip-info" id="chipDepth">수심 <b id="lblDepth">2.0m</b></div>
+      <div class="chip-info" id="chipHook">바늘 <b id="lblHook">바닥닿게</b></div>
+      <div class="chip-info" id="chipHsize">호수 <b id="lblHsize">2호</b></div>
+      <div class="chip-info" id="chipBait">미끼 <b id="lblBait">지렁이</b></div>
+      <div class="chip-info" id="chipChemi">케미 <b id="lblChemi">초록</b></div>
+    </div>
+    <div class="main-actions">
+      <button class="act-btn" id="rigBtn" type="button"><span style="font-size:15px;letter-spacing:0.5px;">채비</span></button>
+      <button class="act-btn primary" id="mainBtn" type="button"><span>투척하기</span><small id="mainSub">중층권 · 2.0m</small></button>
+      <button class="act-btn rig" id="chumBtn" type="button"><span>밑밥</span><small id="chumQtyLbl">3회</small></button>
+    </div>
+  </div>
+
+  <!-- Rig Modal (Interactive Live Underwater Rig Diagram!) -->
+  <div class="overlay" id="rigModal">
+    <div class="modal">
+      <div class="modal-head"><span>[채비 · 찌 조절]</span><button class="close-btn" data-close="rigModal" type="button">닫기</button></div>
+      <div class="modal-body">
+        <div class="section-label">찌 · 바늘을 위아래로 끌어 맞춰 보세요!</div>
+        <div style="border:2px solid var(--line-hi);background:#041015;padding:4px;touch-action:none;">
+          <canvas id="rigCanvas" width="320" height="236" style="display:block;width:100%;height:auto;image-rendering:pixelated;touch-action:none;"></canvas>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;color:#dff2ea;padding:2px 2px;">
+          <span id="rigDepthRead">수심 2.0m (중층권)</span>
+          <span id="rigHookRead" style="color:var(--amber);">바늘: 바닥닿게</span>
+        </div>
+        <div class="section-label">바늘 호수 (호수별 잘 물리는 어종이 달라요!)</div>
+        <div class="opt-grid three" id="hookSizeOpts"></div>
+        <div class="section-label">케미라이트</div>
+        <div class="opt-grid three" id="chemiOpts"></div>
+        <div class="section-label">미끼 장착 (바늘 끝 실시간 반영)</div>
+        <div class="opt-grid" id="baitOpts"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shop Modal -->
+  <div class="overlay" id="shopModal">
+    <div class="modal">
+      <div class="modal-head"><span>[물가 낚시방]</span><button class="close-btn" data-close="shopModal" type="button">닫기</button></div>
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="bait" type="button">미끼</button>
+        <button class="tab-btn" data-tab="snack" type="button">간식</button>
+        <button class="tab-btn" data-tab="rod" type="button">낚싯대</button>
+        <button class="tab-btn" data-tab="line" type="button">원줄</button>
+        <button class="tab-btn" data-tab="bg" type="button">배경</button>
+      </div>
+      <div class="modal-body" id="shopBody"></div>
+    </div>
+  </div>
+
+  <!-- Dex Modal -->
+  <div class="overlay" id="dexModal">
+    <div class="modal">
+      <div class="modal-head"><span>[민물 도감 <small id="dexCount"></small>]</span><button class="close-btn" data-close="dexModal" type="button">닫기</button></div>
+      <div class="tabs" id="dexTabs">
+        <button class="tab-btn active" data-dextab="all" type="button">전체</button>
+        <button class="tab-btn" data-dextab="pond" type="button">저수지</button>
+        <button class="tab-btn" data-dextab="valley" type="button">계곡</button>
+        <button class="tab-btn" data-dextab="river" type="button">강가</button>
+      </div>
+      <div class="modal-body"><div class="dex-grid" id="dexGrid"></div></div>
+    </div>
+  </div>
+
+  <!-- Result Modal -->
+  <div class="overlay center" id="resultModal">
+    <div class="modal" style="max-width:340px">
+      <div class="modal-head"><span id="resHeader">[조과 확인]</span><button class="close-btn" data-close="resultModal" type="button">닫기</button></div>
+      <div class="modal-body">
+        <div class="result-art" id="resArt"></div>
+        <div class="result-title" id="resTitle">토종붕어</div>
+        <div class="result-sub" id="resSub">28.4cm · 찌올림!</div>
+        <div class="result-stats">
+          <div class="stat-cell"><span id="resLbl1">획득 골드</span><b id="resPrice">+85G</b></div>
+          <div class="stat-cell"><span id="resLbl2">최고 기록</span><b id="resBest">28.4cm</b></div>
+        </div>
+        <button class="act-btn primary" id="resOkBtn" type="button" style="min-height:44px;"><span>다시 던지기</span></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+</div>
+
+<script src="data.js"></script>
+<script src="audio.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
