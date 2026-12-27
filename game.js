@@ -588,7 +588,7 @@ let lastChumOn = false, lastChumSec = -1, lastFightBg = '', lastTenTxt = '', las
 let teaseLeft = 0;
 let floatX = 0.48, floatY = 0.53, floatDisp = 0, floatTarget = 0;
 let castProg = 0, retProg = 0;
-let castPower = 0.5, castPowerDir = 1, chargeStartMs = 0;
+let castPower = 0.5, castPowerDir = 1, chargeStartMs = 0, lastCastPower = 0.5;
 let castLaunchX = 0.72, castLaunchY = 0.46, hooksetTimer = 0;
 let targetFloatX = 0.48, targetFloatY = 0.53;
 let retStartX = 0.48, retStartY = 0.53;
@@ -603,6 +603,16 @@ let splashes = [];
 let plopTextTimer = 0;
 let biteTextTimer = 0;
 let landTimer = 0;
+// 대물 챔질 슬로모션 · 마이크로 히트스톱 (전설/상위 희귀 대물, 또는 개인 최고 기록 갱신 순간에만!)
+const BIGCATCH_HITSTOP = 0.06;     // 0.06초 찰나 정지
+const BIGCATCH_SLOWMO = 0.45;      // 0.45초 부드러운 슬로모션
+const BIGCATCH_TIME_SCALE = 0.38;  // 슬로모션 최저 배속(0.38배)
+const BIGCATCH_ZOOM = 0.04;        // 1.04배 살짝 줌 펀치
+let hitStop = 0;                   // 남은 히트스톱(실시간 초)
+let slowMo = 0;                    // 남은 슬로모션(실시간 초)
+let slowMoTotal = 0;               // 슬로모션 전체 길이(이징 기준)
+let slowMoFx = 0.5, slowMoFy = 0.5; // 줌 초점(찌/물보라 위치, 0..1)
+let bigCatchReason = '';           // 마지막 발동 사유 ('legend' | 'rare_big' | 'record')
 const fireflies = Array.from({ length: 9 }, (_, i) => ({
   x: 0.08 + ((i * 0.11) % 0.8),
   y: 0.16 + ((i * 0.05) % 0.2),
@@ -662,25 +672,44 @@ function updateMainBtn() {
 }
 
 function pickCatch() {
-  // ~13% chance of reservoir trash (reduced slightly when chum is active)
-  const trashChance = chumTimer > 0 ? 0.08 : 0.14;
+  // Distance zone: 0=발 앞(<0.34), 1=물 중간(0.34~0.68), 2=먼 포인트(>=0.68)
+  const distZone = lastCastPower < 0.34 ? 0 : (lastCastPower < 0.68 ? 1 : 2);
+  // Trash chance scales down naturally with chum + rod/line upgrades (min 4%)
+  const gearTrashCut = Math.min(0.04, (rodLv + lineLv) * 0.006);
+  const trashChance = Math.max(0.04, (chumTimer > 0 ? 0.07 : 0.13) - gearTrashCut);
   if (Math.random() < trashChance) {
     const tr = TRASH[Math.floor(Math.random() * TRASH.length)];
     return { isTrash: true, trash: tr };
   }
   const pool = FISH.filter(f => f.bg === activeBg);
   const weights = pool.map(f => {
-    // Strong per-layer AND per-hook-size separation with small random stray chance
-    let w = f.depths.includes(depthIdx) ? 5.5 : 0.08;
-    w *= f.hooks.includes(hookSize) ? 4.5 : 0.12;
-    w *= f.baits.includes(activeBait) ? 2.6 : 0.45;
-    w *= (0.75 + Math.random() * 0.65); // slight natural variation each cast
-    if (activeBait === 'corn' && f.grade === '일반' && f.max < 20) w *= 0.16;
+    // Balanced depth, hook size, and bait weights (still meaningful, less extreme lock-out)
+    let w = f.depths.includes(depthIdx) ? 3.8 : 0.28;
+    w *= f.hooks.includes(hookSize) ? 3.2 : 0.30;
+    w *= f.baits.includes(activeBait) ? 2.4 : 0.50;
+    // Cast distance (비거리 포인트) weighting
+    if (distZone === 0) {
+      if (f.grade === '일반') w *= 1.60;
+      else if (f.grade === '전설') w *= 0.45;
+      if (f.max < 25) w *= 1.35;
+    } else if (distZone === 1) {
+      if (f.grade === '희귀') w *= 1.35;
+      else if (f.grade === '전설') w *= 0.95;
+    } else {
+      if (f.grade === '일반') w *= 0.45;
+      else if (f.grade === '희귀') w *= 1.30;
+      else if (f.grade === '전설') w *= 1.90;
+    }
+    w *= (0.78 + Math.random() * 0.55);
+    if (activeBait === 'corn' && f.grade === '일반' && f.max < 20) w *= 0.18;
     if (hookIdx === 2 && f.grade !== '일반') w *= 1.5;
-    if (hookIdx === 0 && f.grade === '일반') w *= 1.3;
-    if (chumTimer > 0 && f.grade !== '일반') w *= 1.75;
-    if (f.grade !== '일반') w *= (1 + rodLv * 0.03);
-    if (f.grade === '전설') w *= (0.3 + rodLv * 0.1);
+    if (hookIdx === 0 && f.grade === '일반') w *= 1.25;
+    if (chumTimer > 0 && f.grade !== '일반') w *= 1.8;
+    // Rod & line gear progression
+    if (f.grade === '희귀') w *= (1 + rodLv * 0.08 + lineLv * 0.05);
+    if (f.grade === '전설') w *= (0.45 + rodLv * 0.14) * (1 + lineLv * 0.09);
+    // Gentle boost for undiscovered dex species
+    if (!dexMap[f.id]) w *= 1.25;
     return w;
   });
   const total = weights.reduce((a, b) => a + b, 0);
@@ -690,7 +719,8 @@ function pickCatch() {
   }
   const tBase = Math.random() < 0.14 ? 0.78 + Math.random() * 0.22 : Math.random() * 0.82;
   const snackBonus = (activeSnack === 'snack' && snackTimer > 0) ? 0.08 : 0;
-  const t = Math.max(0, Math.min(1, tBase + snackBonus + (hookSize === 3 ? 0.12 : (hookSize === 1 ? -0.1 : 0))));
+  const distSizeBonus = distZone === 2 ? 0.08 : (distZone === 0 ? -0.05 : 0);
+  const t = Math.max(0, Math.min(1, tBase + snackBonus + distSizeBonus + (hookSize === 3 ? 0.12 : (hookSize === 1 ? -0.1 : 0))));
   const cm = Number((picked.min + (picked.max - picked.min) * t).toFixed(1));
   const midCm = (picked.min + picked.max) / 2;
   const kg = Number(Math.max(0.02, picked.kg * Math.pow(cm / midCm, 2.95)).toFixed(2));
@@ -740,6 +770,7 @@ function startCharging() {
 }
 function castFloat(power = 0.5) {
   const p = Math.max(0, Math.min(1, power));
+  lastCastPower = p;
   // 0.0 -> 발 앞(0.63), 0.5 -> 물 중간(0.53), 1.0 -> 먼 포인트(0.43)
   targetFloatY = 0.63 - p * 0.20;
   targetFloatX = 0.52 - p * 0.10 + (Math.random() - 0.5) * 0.08;
@@ -781,10 +812,30 @@ function getFishPersonality(f) {
   };
 }
 
+// 대물 챔질 연출 판정: 전설/신화 등급, 상위 희귀 대물(최대 크기의 80% 이상 & 1kg 이상), 또는 개인 최고 크기 기록 갱신
+function getBigCatchFx(f) {
+  if (!f) return '';
+  if (f.grade === '전설' || f.grade === '신화') return 'legend';
+  const sizeRatio = Math.max(0, Math.min(1, (f.cm - f.min) / Math.max(1, f.max - f.min)));
+  if (f.grade === '희귀' && sizeRatio >= 0.8 && f.kg >= 1.0) return 'rare_big';
+  const prev = dexMap[f.id];
+  if (prev && f.cm > prev.bestCm) return 'record';
+  return '';
+}
+function startBigCatchFx(reason) {
+  bigCatchReason = reason || '';
+  hitStop = BIGCATCH_HITSTOP;
+  slowMo = BIGCATCH_SLOWMO;
+  slowMoTotal = BIGCATCH_SLOWMO;
+  slowMoFx = Math.max(0, Math.min(1, floatX));
+  slowMoFy = Math.max(0, Math.min(1, floatY));
+}
+
 function resetIdle(msg, cls) {
   mode = 'idle'; holding = false; activeFish = null; activeTrash = null; fightTargetMeta = null;
   floatDisp = 0; floatTarget = 0; rodLiftSmooth = 0; rodPullSmooth = 0;
   hooksetTimer = 0;
+  hitStop = 0; slowMo = 0; slowMoTotal = 0;
   overTimer = 0; slackTimer = 0; surgeState = 0; surgeTimer = 0;
   fightBar.classList.remove('on');
   pipWrap.classList.add('hidden');
@@ -865,6 +916,11 @@ function handleMainDown() {
     const overgear = fightTargetMeta.kg > (curRods()[rodLv] || RODS[0]).maxKg * 1.15;
     setCue(overgear ? `대물이다! 장비가 버거워요!!` : `히트! 정체불명의 힘싸움!`, overgear ? 'warn' : 'good');
     addRipple(floatX, floatY, '#ffd166'); updateMainBtn();
+    // 대물 슬로모션 · 마이크로 히트스톱: 전설/상위 희귀 대물, 또는 개인 최고 기록 갱신 챔질 순간에만!
+    if (!activeTrash && activeFish) {
+      const fxReason = getBigCatchFx(activeFish);
+      if (fxReason) startBigCatchFx(fxReason);
+    }
   } else if (mode === 'fighting') { holding = true; updateMainBtn(); }
 }
 function handleMainUp() {
@@ -1186,7 +1242,7 @@ function renderShop(tab) {
     body.innerHTML = BGS.map(b => {
       const eq = activeBg === b.id;
       const c = FISH.filter(f => f.bg === b.id && dexMap[f.id]).length;
-      return `<div class="item-card" style="gap:10px;"><div style="flex:0 0 44px;height:36px;display:flex;align-items:center;justify-content:center;background:#071920;border:1px solid var(--line);overflow:hidden;">${pixelBgSvg(b.id)}</div><div class="item-info"><div class="item-name">${b.name} (${c}/20)</div><div class="item-desc">${b.desc}</div></div><button class="buy-btn ${eq ? 'equipped' : ''}" data-pick-bg="${b.id}" type="button">${eq ? '출조중' : '이동'}</button></div>`;
+      return `<div class="item-card" style="gap:10px;"><div style="flex:0 0 44px;height:36px;display:flex;align-items:center;justify-content:center;background:#071920;border:1px solid var(--line);overflow:hidden;">${pixelBgSvg(b.id)}</div><div class="item-info"><div class="item-name">${b.name} (${c}/${FISH.filter(f => f.bg === b.id).length})</div><div class="item-desc">${b.desc}</div></div><button class="buy-btn ${eq ? 'equipped' : ''}" data-pick-bg="${b.id}" type="button">${eq ? '출조중' : '이동'}</button></div>`;
     }).join('');
     body.querySelectorAll('[data-pick-bg]').forEach(btn => btn.onclick = () => {
       const nb = btn.dataset.pickBg;
@@ -1203,7 +1259,8 @@ function renderShop(tab) {
       window._resvTipY = undefined;
       renderStaticBg();
       updateLabels();
-      showToast(`${curBgMeta().name}로 이동! (전용 장비·수심·어종 20종)`);
+      if (window.ResvAudio) ResvAudio.setAmbient(activeBg);
+      showToast(`${curBgMeta().name}로 이동! (전용 장비·수심·어종 ${FISH.filter(f => f.bg === activeBg).length}종)`);
       renderShop('bg');
     });
   } else {
@@ -1227,7 +1284,7 @@ function renderDex() {
   const caughtAll = FISH.filter(f => dexMap[f.id]).length;
   const list = activeDexTab === 'all' ? FISH : FISH.filter(f => f.bg === activeDexTab);
   const caughtTab = list.filter(f => dexMap[f.id]).length;
-  document.getElementById('dexCount').textContent = `${caughtTab}/${list.length} (총 ${caughtAll}/60)`;
+  document.getElementById('dexCount').textContent = `${caughtTab}/${list.length} (총 ${caughtAll}/${FISH.length})`;
   const dtabs = document.getElementById('dexTabs');
   if (dtabs) {
     dtabs.querySelectorAll('[data-dextab]').forEach(b => {
@@ -1721,12 +1778,27 @@ function drawPip(t) {
 }
 
 let lastTs = 0;
+let gameT = 0; // 슬로모션·히트스톱 배속이 반영된 게임 시간(초)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) lastTs = 0; });
 function tick(ts) {
   if (!lastTs) lastTs = ts;
-  const dt = Math.min(0.05, (ts - lastTs) / 1000);
+  const realDt = Math.max(0, Math.min(0.05, (ts - lastTs) / 1000));
   lastTs = ts;
-  const t = ts / 1000;
+
+  // 대물 슬로모션·마이크로 히트스톱: 실시간 기준으로 감쇠하고 게임 dt에만 배속을 적용
+  let timeScale = 1;
+  if (hitStop > 0) {
+    hitStop = Math.max(0, hitStop - realDt);
+    timeScale = 0; // 0.06초 찰나 정지
+  } else if (slowMo > 0) {
+    slowMo = Math.max(0, slowMo - realDt);
+    const sp = slowMoTotal > 0 ? Math.max(0, Math.min(1, slowMo / slowMoTotal)) : 0; // 1 → 0
+    const ease = sp * sp * (3 - 2 * sp); // smoothstep: 0.38배속에서 1.0배속으로 스르륵 복귀
+    timeScale = slowMo > 0 ? 1 - (1 - BIGCATCH_TIME_SCALE) * ease : 1;
+  }
+  const dt = realDt * timeScale;
+  gameT += dt;
+  const t = gameT;
   if (sessionStartT < 0) sessionStartT = t;
 
   // Shooting star timer (more frequent on dark crescent / 그믐 nights)
@@ -1997,11 +2069,29 @@ function tick(ts) {
   }
 
   floatDisp += (floatTarget - floatDisp) * Math.min(1, dt * (mode === 'strike' ? 1.8 : 3.4));
-  drawWorld(t);
+  // 1.04배 줌 펀치: 슬로모션 시작과 함께 찌/물보라 지점으로 톡 당겼다가 끝을 향해 부드럽게 복귀
+  let zoomK = 0;
+  if (hitStop <= 0 && slowMo > 0 && slowMoTotal > 0) {
+    const zp = Math.max(0, Math.min(1, slowMo / slowMoTotal)); // 1 → 0
+    zoomK = zp * zp * (3 - 2 * zp);
+  }
+  if (zoomK > 0.0005) {
+    // 초점이 화면 안(0..VW, 0..VH)에 있고 배율이 1 이상이라 빈 테두리(검은 여백)는 생기지 않음
+    const z = 1 + BIGCATCH_ZOOM * zoomK;
+    const fxp = Math.max(0, Math.min(VW, slowMoFx * VW));
+    const fyp = Math.max(0, Math.min(VH, slowMoFy * VH));
+    ctx.save();
+    ctx.setTransform(z, 0, 0, z, fxp * (1 - z), fyp * (1 - z));
+    drawWorld(t);
+    ctx.restore();
+  } else {
+    drawWorld(t);
+  }
   drawPip(t);
   requestAnimationFrame(tick);
 }
 
+if (window.ResvAudio) ResvAudio.setAmbient(activeBg);
 updateLabels();
 updateMainBtn();
 requestAnimationFrame(tick);

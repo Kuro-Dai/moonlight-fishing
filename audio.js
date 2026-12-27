@@ -5,10 +5,13 @@
 
   let unlocked = false;
 
-  const amb = new Audio('amb_night.mp3');
+  // 배경별 앰비언트 1개 <audio> 재사용 (동시 재생 없음 · 같은 배경이면 src 유지)
+  const AMB_SRC = { pond: 'amb_night.mp3', valley: 'amb_valley.mp3', river: 'amb_river.mp3' };
+  let ambBg = 'pond';
+  const amb = new Audio(AMB_SRC.pond);
   amb.preload = 'auto';
   amb.loop = true;
-  amb.volume = 0.34;
+  amb.volume = 1.0; // 파일 자체가 원본의 15% 음량(약 -44dB)으로 줄어 있어 iOS·안드로이드 모두 은은하게 들림
 
   const SFX_CONFIG = {
     cast: { src: 'sfx_cast.mp3', vol: 0.55 },
@@ -42,6 +45,20 @@
   function unlock() {
     if (unlocked) return;
     unlocked = true;
+    startAmb();
+  }
+
+  function setAmbient(bg) {
+    const next = AMB_SRC[bg] ? bg : 'pond';
+    const src = AMB_SRC[next];
+    if (ambBg === next && amb.getAttribute('src') === src) { startAmb(); return; }
+    ambBg = next;
+    if (amb.getAttribute('src') === src) { startAmb(); return; }
+    try {
+      amb.pause();
+      amb.src = src;
+      amb.load();
+    } catch (_) {}
     startAmb();
   }
 
@@ -90,6 +107,7 @@
     play,
     toggleMute,
     isMuted: () => muted,
-    syncButton
+    syncButton,
+    setAmbient
   };
 })();
